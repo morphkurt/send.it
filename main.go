@@ -17,6 +17,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/skip2/go-qrcode"
 )
 
 var (
@@ -92,26 +93,42 @@ func deleteHandler(w http.ResponseWriter, r *http.Request) {
 
 	fmt.Fprintf(w, "Deleted %s\n", key)
 }
-
 func downloadHandler(w http.ResponseWriter, r *http.Request) {
 	key := strings.TrimPrefix(r.URL.Path, "/")
 	if key == "" {
-		http.Error(w, "missing key", 400)
+		http.Error(w, "missing file key", http.StatusBadRequest)
 		return
 	}
 
-	ctx := context.Background()
-	obj, err := s3Client.GetObject(ctx, &s3.GetObjectInput{
+	// Build the public URL
+	url := fmt.Sprintf("%s/%s", baseURL, key)
+
+	// Check if ?qr query param exists
+	if _, ok := r.URL.Query()["qr"]; ok {
+		// Generate QR code
+		png, err := qrcode.Encode(url, qrcode.Medium, 256)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "image/png")
+		w.Write(png)
+		return
+	}
+
+	// Otherwise, serve the file normally from Garage/S3
+	obj, err := s3Client.GetObject(context.Background(), &s3.GetObjectInput{
 		Bucket: aws.String(bucket),
 		Key:    aws.String(key),
 	})
 	if err != nil {
-		http.Error(w, err.Error(), 404)
+		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
 	defer obj.Body.Close()
 
-	w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=%q", key))
+	w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=%s", key))
 	io.Copy(w, obj.Body)
 }
 
